@@ -70,6 +70,8 @@ data class Ecm(
     val starterV: Float? = null, val instantMpg: Float? = null, val avgMpg: Float? = null,
     val dtcCount: Int = 0, val milOn: Boolean = false, val dtcCodes: List<String> = emptyList(),
     val reverse: Boolean = false,
+    // Door state off BCM 0x60D; bcmByte0 is the raw byte for bit-mapping.
+    val doorOpen: Boolean = false, val bcmByte0: Int? = null,
 )
 
 data class Battery(
