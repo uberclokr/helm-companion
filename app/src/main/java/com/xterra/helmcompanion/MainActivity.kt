@@ -1,0 +1,221 @@
+package com.xterra.helmcompanion
+
+import android.content.Context
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.unit.dp
+import com.xterra.helmcompanion.net.*
+import com.xterra.helmcompanion.ui.theme.HelmColors
+import com.xterra.helmcompanion.ui.theme.HelmTheme
+import com.xterra.helmcompanion.ui.theme.HelmThemeState
+import com.xterra.helmcompanion.ui.theme.ThemeMode
+
+/**
+ * Helm companion — a phone-side read view of the vehicle, over the WG VPN.
+ * Baked default points at the head unit's WG address; editable + remembered.
+ * Shares the head unit's "instrument glass" theme and card language.
+ */
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val prefs = getSharedPreferences("helm", Context.MODE_PRIVATE)
+        val host0 = prefs.getString("host", DEFAULT_HOST) ?: DEFAULT_HOST
+        val api = HelmApi(host0).also { it.start() }
+        HelmThemeState.mode = ThemeMode.NIGHT   // phone default; toggle in-app
+        setContent {
+            HelmTheme {
+                Dashboard(api, host0) { newHost ->
+                    prefs.edit().putString("host", newHost).apply()
+                    api.host = newHost
+                }
+            }
+        }
+    }
+    companion object {
+        // Pre-configured for this vehicle's WireGuard address.
+        const val DEFAULT_HOST = "10.255.1.6"
+    }
+}
+
+@Composable
+private fun Dashboard(api: HelmApi, host0: String, onHost: (String) -> Unit) {
+    val st by api.state.collectAsState()
+    val s = st.snapshot
+    Column(
+        Modifier.fillMaxSize().background(HelmColors.Glass)
+            .verticalScroll(rememberScrollState()).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        TopBar(host0, st.online, onHost) { HelmThemeState.cycle() }
+        if (s == null) {
+            Text(if (st.online) "connecting…" else "head unit unreachable — on the VPN?",
+                color = HelmColors.TextDim, modifier = Modifier.padding(top = 40.dp))
+            return@Column
+        }
+        CameraCard(api.camUrl())
+        LocationCard(s.gps)
+        NetCard(s.net)
+        EcmCard(s.ecm)
+        BatteryCard(s.battery)
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun TopBar(host: String, online: Boolean, onHost: (String) -> Unit, onTheme: () -> Unit) {
+    var edit by remember { mutableStateOf(host) }
+    Row(verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("HELM", style = MaterialTheme.typography.titleMedium, color = HelmColors.Amber)
+        Dot(online)
+        BasicTextField(
+            value = edit, onValueChange = { edit = it }, singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = HelmColors.Text),
+            cursorBrush = SolidColor(HelmColors.Amber),
+            modifier = Modifier.weight(1f)
+                .background(HelmColors.Panel, RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        )
+        Pill("SET") { onHost(edit.trim()) }
+        Pill("◐") { onTheme() }
+    }
+}
+
+@Composable
+private fun CameraCard(url: String) {
+    Card("CAMERA") {
+        Box(Modifier.fillMaxWidth().height(200.dp)
+            .clip(RoundedCornerShape(8.dp)).background(HelmColors.Glass)) {
+            CameraView(url)
+        }
+    }
+}
+
+@Composable
+private fun LocationCard(g: Gps?) = Card("LOCATION") {
+    if (g == null || !g.fix) { Muted("no GPS fix"); return@Card }
+    Field("POSITION", "%.5f, %.5f".format(g.lat, g.lon))
+    Field("FIX", "${if (g.fixDim == 3) "3D" else "2D"} · ${g.sats} sats · hdop ${"%.1f".format(g.hdop)}")
+    Field("ALTITUDE", "%.0f m".format(g.altM))
+    Field("SPEED", "%.0f mph".format(g.speedMps * 2.23694f))
+    Field("HEADING", "%.0f°".format(g.courseDeg))
+}
+
+@Composable
+private fun NetCard(n: Net?) = Card("NETWORK") {
+    if (n == null) { Muted("—"); return@Card }
+    Field("STARLINK", n.dish?.let {
+        "up ${it.uptimeS / 3600}h · ${it.latencyMs?.let { l -> "%.0f ms".format(l) } ?: "—"} · " +
+            "${"%.2f".format(it.obstructedPct ?: 0f)}% obstr"
+    } ?: "unreachable", alert = n.dish?.currentlyObstructed == true)
+    Field("THROUGHPUT", n.dish?.let {
+        "↓ ${"%.1f".format(it.downMbps ?: 0f)}  ↑ ${"%.1f".format(it.upMbps ?: 0f)} Mbps"
+    } ?: "—")
+    Field("STA", n.staSsid?.let { "$it  ${n.staRssi ?: "?"} dBm" } ?: "disconnected",
+        alert = n.staSsid == null)
+    Field("HOTSPOT", if (n.apUp) "up · ${n.apClients} client(s)" else "down", alert = !n.apUp)
+    Field("WIREGUARD", n.wgMs?.let { "$it ms" } ?: if (n.wgReachable) "up" else "down",
+        alert = !n.wgReachable)
+    Field("INTERNET", n.inetMs?.let { "$it ms" } ?: "no reply", alert = n.inetMs == null)
+}
+
+@Composable
+private fun EcmCard(e: Ecm?) = Card("ENGINE (ECM)") {
+    if (e == null || !e.connected) { Muted("engine off / ECU asleep"); return@Card }
+    Field("RPM", "${e.rpm}")
+    Field("SPEED", "${(e.speedKmh * 0.6214).toInt()} mph")
+    e.coolantC?.let { Field("COOLANT", "$it °C", alert = it > 105) }
+    e.starterV?.let { Field("STARTER BATT", "%.1f V".format(it), alert = it < 11.8f) }
+    e.fuelPct?.let { Field("FUEL", "${it.toInt()}%", alert = it < 12f) }
+    e.avgMpg?.let { Field("AVG MPG", "%.1f".format(it)) }
+    if (e.dtcCount > 0 || e.milOn)
+        Field("DTC", (if (e.milOn) "⚠ MIL · " else "") + e.dtcCodes.joinToString(" "),
+            alert = true)
+    else Field("DTC", "OK")
+    if (e.reverse) Field("GEAR", "REVERSE", alert = true)
+}
+
+@Composable
+private fun BatteryCard(b: Battery?) = Card("HOUSE BATTERY · LiFePO4") {
+    if (b == null || !b.connected) { Muted("BLE link down"); return@Card }
+    val soc = HelmColors.run { when { b.socPct < 20 -> Alert; b.charging -> Ok; else -> Amber } }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("${b.socPct}%", style = MaterialTheme.typography.headlineMedium, color = soc)
+        Spacer(Modifier.width(12.dp))
+        Text(if (b.charging) "CHARGING" else "DISCHARGING",
+            style = MaterialTheme.typography.labelSmall, color = HelmColors.TextDim)
+    }
+    Spacer(Modifier.height(6.dp))
+    Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
+        .background(HelmColors.PanelEdge)) {
+        Box(Modifier.fillMaxWidth(b.socPct / 100f).fillMaxHeight()
+            .clip(RoundedCornerShape(4.dp)).background(soc))
+    }
+    Spacer(Modifier.height(8.dp))
+    Field("VOLTS", "%.2f V".format(b.volts))
+    Field("CURRENT", "%+.1f A  (%+.0f W)".format(b.amps, b.watts))
+    b.tempC?.let { Field("PACK TEMP", "%.0f °C".format(it), alert = it > 45f || it < 0f) }
+    b.hoursRemaining?.let {
+        Field(if (b.charging) "TO FULL" else "TO EMPTY", "%.1f h".format(it))
+    }
+}
+
+// ── shared card / field language (mirrors the head unit) ────────────────
+
+@Composable
+private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(HelmColors.Panel)
+            .border(1.dp, HelmColors.PanelEdge, RoundedCornerShape(14.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = HelmColors.Amber)
+        Spacer(Modifier.height(2.dp))
+        content()
+    }
+}
+
+@Composable
+private fun Field(label: String, value: String, alert: Boolean = false) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = HelmColors.TextDim,
+            modifier = Modifier.width(130.dp))
+        Text(value, style = MaterialTheme.typography.bodyMedium,
+            color = if (alert) HelmColors.Alert else HelmColors.Cyan)
+    }
+}
+
+@Composable
+private fun Muted(t: String) =
+    Text(t, style = MaterialTheme.typography.bodyMedium, color = HelmColors.TextDim)
+
+@Composable
+private fun Dot(ok: Boolean) = Box(
+    Modifier.size(9.dp).clip(RoundedCornerShape(50))
+        .background(if (ok) HelmColors.Ok else HelmColors.Alert))
+
+@Composable
+private fun Pill(text: String, onClick: () -> Unit) = Box(
+    Modifier.clip(RoundedCornerShape(8.dp)).background(HelmColors.Panel)
+        .border(1.dp, HelmColors.Amber, RoundedCornerShape(8.dp))
+        .clickable { onClick() }.padding(horizontal = 12.dp, vertical = 8.dp)) {
+    Text(text, style = MaterialTheme.typography.labelSmall, color = HelmColors.Amber)
+}

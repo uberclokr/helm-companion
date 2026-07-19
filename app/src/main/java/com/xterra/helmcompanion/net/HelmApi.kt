@@ -1,0 +1,102 @@
+package com.xterra.helmcompanion.net
+
+import com.google.gson.Gson
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Polls the head unit's status API over the WG VPN and exposes the latest
+ * snapshot. The whole companion is a thin read view of this one endpoint —
+ * every screen binds to [state]. Field names mirror ApiServer.snapshot on
+ * the head unit exactly.
+ */
+class HelmApi(var host: String) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val gson = Gson()
+
+    private val _state = MutableStateFlow(ApiState())
+    val state: StateFlow<ApiState> = _state
+
+    fun start() = scope.launch {
+        while (isActive) {
+            _state.value = runCatching {
+                val c = URL("http://$host:8080/api/status").openConnection() as HttpURLConnection
+                c.connectTimeout = 4000; c.readTimeout = 5000
+                c.setRequestProperty("Connection", "close")
+                val json = c.inputStream.bufferedReader().use { it.readText() }
+                ApiState(snapshot = gson.fromJson(json, Snapshot::class.java), online = true)
+            }.getOrElse { ApiState(online = false, error = it.message) }
+            delay(1500)
+        }
+    }
+
+    /** rtsp URL for the head unit's camera relay. */
+    fun camUrl() = "rtsp://$host:8554/live"
+}
+
+data class ApiState(
+    val snapshot: Snapshot? = null,
+    val online: Boolean = false,
+    val error: String? = null,
+)
+
+data class Snapshot(
+    val time: Long = 0,
+    val gps: Gps? = null,
+    val ecm: Ecm? = null,
+    val battery: Battery? = null,
+    val net: Net? = null,
+    val tilt: Tilt? = null,
+    val cam: Cam? = null,
+)
+
+data class Gps(
+    val fix: Boolean = false, val fixDim: Int = 0, val sats: Int = 0,
+    val hdop: Float = 0f, val lat: Double = 0.0, val lon: Double = 0.0,
+    val altM: Double = 0.0, val speedMps: Float = 0f, val courseDeg: Float = 0f,
+)
+
+data class Ecm(
+    val connected: Boolean = false, val rpm: Int = 0, val speedKmh: Int = 0,
+    val coolantC: Int? = null, val intakeC: Int? = null, val fuelPct: Float? = null,
+    val starterV: Float? = null, val instantMpg: Float? = null, val avgMpg: Float? = null,
+    val dtcCount: Int = 0, val milOn: Boolean = false, val dtcCodes: List<String> = emptyList(),
+    val reverse: Boolean = false,
+)
+
+data class Battery(
+    val connected: Boolean = false, val socPct: Int = 0, val volts: Float = 0f,
+    val amps: Float = 0f, val watts: Float = 0f, val remainingAh: Float = 0f,
+    val capacityAh: Float = 0f, val tempC: Float? = null,
+    val hoursRemaining: Float? = null, val charging: Boolean = false,
+)
+
+data class Net(
+    val staSsid: String? = null, val staRssi: Int? = null,
+    val apUp: Boolean = false, val apClients: Int = 0, val inetMs: Int? = null,
+    val wgReachable: Boolean = false, val wgMs: Int? = null, val dish: Dish? = null,
+)
+
+data class Dish(
+    val uptimeS: Long = 0, val latencyMs: Float? = null,
+    val downMbps: Float? = null, val upMbps: Float? = null,
+    val obstructedPct: Float? = null, val currentlyObstructed: Boolean = false,
+    val alertCount: Int = 0,
+)
+
+data class Tilt(
+    val rollDeg: Float = 0f, val pitchDeg: Float = 0f,
+    val latG: Float = 0f, val lonG: Float = 0f,
+)
+
+data class Cam(
+    val reachable: Boolean = false, val ip: String? = null, val rtspRelayPort: Int = 8554,
+)
