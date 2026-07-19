@@ -1,0 +1,26 @@
+# helm-companion
+
+Phone-side read view of the Helm head unit (2008 Xterra recon vehicle),
+over the WireGuard VPN. Shares the head unit's "instrument glass" visual
+language; all data arrives via the head unit's HTTP status API — no local
+hardware, no serial/BLE.
+
+## Build
+- Android SDK 34, minSdk 26, arm64-only.
+- Create `local.properties` with `sdk.dir=<your Android SDK path>`
+  (gitignored; not committed).
+- `./gradlew :app:assembleDebug`
+
+## Connect
+Default target is the head unit's WireGuard address **10.255.1.6**
+(`MainActivity.DEFAULT_HOST`, editable in-app + remembered). The phone must
+be on the same WG VPN. Endpoints consumed:
+- `http://<host>:8080/api/status` — polled snapshot (gps/ecm/battery/net/tilt/cam)
+- `rtsp://<host>:8554/live` — camera, via the head unit's RTSP relay
+
+## Companion delivery
+The head unit hosts this APK at `http://<host>:8080/companion.apk` and shows
+a QR in its Settings pane. Build here, then push the APK to
+`/data/data/com.xterra.helm/files/companion.apk` on the head unit to update.
+
+Main head unit repo: `phill/headunit` on the Gitea at 192.168.1.36:3000.
