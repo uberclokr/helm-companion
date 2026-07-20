@@ -19,8 +19,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.xterra.helmcompanion.net.*
+import kotlinx.coroutines.delay
 import com.xterra.helmcompanion.ui.theme.HelmColors
 import com.xterra.helmcompanion.ui.theme.HelmTheme
 import com.xterra.helmcompanion.ui.theme.HelmThemeState
@@ -53,10 +57,17 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// Viofo live-source channels (mirror ViofoLocator on the head unit).
+private const val CH_FRONT = 0
+private const val CH_INTERIOR = 1
+private const val CH_REAR = 2
+
 @Composable
 private fun Dashboard(api: HelmApi, host0: String, onHost: (String) -> Unit) {
     val st by api.state.collectAsState()
     val s = st.snapshot
+    // Rear is the default; matches the head unit's revert-to-rear behavior.
+    var camCh by remember { mutableStateOf(CH_REAR) }
     Column(
         Modifier.fillMaxSize().background(HelmColors.Glass)
             .verticalScroll(rememberScrollState()).padding(14.dp),
@@ -68,7 +79,7 @@ private fun Dashboard(api: HelmApi, host0: String, onHost: (String) -> Unit) {
                 color = HelmColors.TextDim, modifier = Modifier.padding(top = 40.dp))
             return@Column
         }
-        CameraCard(api.camUrl())
+        CameraCard(api, camCh) { camCh = it }
         LocationCard(s.gps)
         NetCard(s.net)
         EcmCard(s.ecm)
@@ -98,13 +109,55 @@ private fun TopBar(host: String, online: Boolean, onHost: (String) -> Unit, onTh
 }
 
 @Composable
-private fun CameraCard(url: String) {
+private fun CameraCard(api: HelmApi, ch: Int, onSelect: (Int) -> Unit) {
     Card("CAMERA") {
         Box(Modifier.fillMaxWidth().height(200.dp)
             .clip(RoundedCornerShape(8.dp)).background(HelmColors.Glass)) {
-            CameraView(url)
+            // One relay URL; changing the channel switches the head unit's
+            // single live source underneath it, so the stream need not reload.
+            CameraView(api.camUrl())
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CamChip("FRONT", ch == CH_FRONT) { onSelect(CH_FRONT) }
+            CamChip("INT", ch == CH_INTERIOR) { onSelect(CH_INTERIOR) }
+            CamChip("REAR", ch == CH_REAR) { onSelect(CH_REAR) }
         }
     }
+
+    // Hold the head unit on our selected channel while this screen is
+    // foreground, refreshing the lease every 2 s. Backgrounding stops the
+    // refresh; the head unit reverts to rear ~5 s later.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var foreground by remember { mutableStateOf(true) }
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, e ->
+            when (e) {
+                Lifecycle.Event.ON_RESUME -> foreground = true
+                Lifecycle.Event.ON_PAUSE -> foreground = false
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(ch, foreground) {
+        if (!foreground) return@LaunchedEffect
+        while (true) {
+            api.selectCamera(ch)
+            delay(2_000)
+        }
+    }
+}
+
+@Composable
+private fun CamChip(label: String, active: Boolean, onClick: () -> Unit) = Box(
+    Modifier.clip(RoundedCornerShape(8.dp))
+        .background(if (active) HelmColors.Amber else HelmColors.Panel)
+        .border(1.dp, HelmColors.Amber, RoundedCornerShape(8.dp))
+        .clickable { onClick() }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+    Text(label, style = MaterialTheme.typography.labelSmall,
+        color = if (active) HelmColors.Glass else HelmColors.Amber)
 }
 
 @Composable

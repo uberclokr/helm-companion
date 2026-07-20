@@ -40,6 +40,23 @@ class HelmApi(var host: String) {
 
     /** rtsp URL for the head unit's camera relay. */
     fun camUrl() = "rtsp://$host:8554/live"
+
+    /**
+     * Ask the head unit to put channel [ch] on the single live source
+     * (0=front 1=interior 2=rear). Also serves as the lease keepalive — the
+     * head unit reverts to rear ~5 s after these calls stop. Fire-and-forget.
+     */
+    fun selectCamera(ch: Int) {
+        scope.launch {
+            runCatching {
+                val c = URL("http://$host:8080/api/cam/channel?ch=$ch")
+                    .openConnection() as HttpURLConnection
+                c.connectTimeout = 3000; c.readTimeout = 3000
+                c.setRequestProperty("Connection", "close")
+                c.inputStream.bufferedReader().use { it.readText() }
+            }
+        }
+    }
 }
 
 data class ApiState(
