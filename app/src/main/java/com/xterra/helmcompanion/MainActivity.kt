@@ -198,6 +198,14 @@ private fun NetCard(n: Net?) = Card("NETWORK") {
         "up ${it.uptimeS / 3600}h · ${it.latencyMs?.let { l -> "%.0f ms".format(l) } ?: "—"} · " +
             "${"%.2f".format(it.obstructedPct ?: 0f)}% obstr"
     } ?: "unreachable", alert = n.dish?.currentlyObstructed == true)
+    // Data used this billing cycle (locally integrated from the dish).
+    run {
+        val usedGb = n.usageBytes / 1e9
+        Field("DATA USED", n.usageCapGb?.let {
+            "%.1f / %.0f GB · %.0f%%".format(usedGb, it, (usedGb / it * 100).coerceAtMost(999.0))
+        } ?: "%.1f GB".format(usedGb),
+            alert = n.usageCapGb?.let { usedGb >= it } == true)
+    }
     Field("THROUGHPUT", n.dish?.let {
         "↓ ${"%.1f".format(it.downMbps ?: 0f)}  ↑ ${"%.1f".format(it.upMbps ?: 0f)} Mbps"
     } ?: "—")

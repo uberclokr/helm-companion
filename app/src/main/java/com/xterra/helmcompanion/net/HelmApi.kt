@@ -105,6 +105,10 @@ data class Net(
     val staSsid: String? = null, val staRssi: Int? = null,
     val apUp: Boolean = false, val apClients: Int = 0, val inetMs: Int? = null,
     val wgReachable: Boolean = false, val wgMs: Int? = null, val dish: Dish? = null,
+    // Starlink data used this billing cycle (locally integrated from the dish);
+    // usageCapGb is the plan cap if configured, else null (no denominator).
+    val usageBytes: Long = 0, val usageCapGb: Float? = null,
+    val usageCycleStartEpochDay: Long = 0,
 )
 
 data class Dish(
