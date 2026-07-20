@@ -41,13 +41,18 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("helm", Context.MODE_PRIVATE)
         val host0 = prefs.getString("host", DEFAULT_HOST) ?: DEFAULT_HOST
         val api = HelmApi(host0).also { it.start() }
+        val rearFlip0 = prefs.getBoolean("rear_unmirror", true)
         HelmThemeState.mode = ThemeMode.NIGHT   // phone default; toggle in-app
         setContent {
             HelmTheme {
-                Dashboard(api, host0) { newHost ->
-                    prefs.edit().putString("host", newHost).apply()
-                    api.host = newHost
-                }
+                Dashboard(
+                    api, host0, rearFlip0,
+                    onHost = { newHost ->
+                        prefs.edit().putString("host", newHost).apply()
+                        api.host = newHost
+                    },
+                    onRearFlip = { prefs.edit().putBoolean("rear_unmirror", it).apply() },
+                )
             }
         }
     }
@@ -63,11 +68,15 @@ private const val CH_INTERIOR = 1
 private const val CH_REAR = 2
 
 @Composable
-private fun Dashboard(api: HelmApi, host0: String, onHost: (String) -> Unit) {
+private fun Dashboard(
+    api: HelmApi, host0: String, rearFlip0: Boolean,
+    onHost: (String) -> Unit, onRearFlip: (Boolean) -> Unit,
+) {
     val st by api.state.collectAsState()
     val s = st.snapshot
     // Rear is the default; matches the head unit's revert-to-rear behavior.
     var camCh by remember { mutableStateOf(CH_REAR) }
+    var rearFlip by remember { mutableStateOf(rearFlip0) }
     Column(
         Modifier.fillMaxSize().background(HelmColors.Glass)
             .verticalScroll(rememberScrollState()).padding(14.dp),
@@ -79,7 +88,9 @@ private fun Dashboard(api: HelmApi, host0: String, onHost: (String) -> Unit) {
                 color = HelmColors.TextDim, modifier = Modifier.padding(top = 40.dp))
             return@Column
         }
-        CameraCard(api, camCh) { camCh = it }
+        CameraCard(api, camCh, rearFlip,
+            onSelect = { camCh = it },
+            onRearFlip = { rearFlip = it; onRearFlip(it) })
         LocationCard(s.gps)
         NetCard(s.net)
         EcmCard(s.ecm)
@@ -109,19 +120,29 @@ private fun TopBar(host: String, online: Boolean, onHost: (String) -> Unit, onTh
 }
 
 @Composable
-private fun CameraCard(api: HelmApi, ch: Int, onSelect: (Int) -> Unit) {
+private fun CameraCard(
+    api: HelmApi, ch: Int, rearFlip: Boolean,
+    onSelect: (Int) -> Unit, onRearFlip: (Boolean) -> Unit,
+) {
     Card("CAMERA") {
         Box(Modifier.fillMaxWidth().height(200.dp)
             .clip(RoundedCornerShape(8.dp)).background(HelmColors.Glass)) {
             // One relay URL; changing the channel switches the head unit's
             // single live source underneath it, so the stream need not reload.
-            CameraView(api.camUrl())
+            // Un-mirror the rear view here only — front/interior render raw.
+            CameraView(api.camUrl(), mirror = ch == CH_REAR && rearFlip)
         }
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CamChip("FRONT", ch == CH_FRONT) { onSelect(CH_FRONT) }
             CamChip("INT", ch == CH_INTERIOR) { onSelect(CH_INTERIOR) }
             CamChip("REAR", ch == CH_REAR) { onSelect(CH_REAR) }
+            // Flip is only meaningful for the rear cam; hide it otherwise.
+            if (ch == CH_REAR) {
+                Spacer(Modifier.weight(1f))
+                CamChip("FLIP", rearFlip) { onRearFlip(!rearFlip) }
+            }
         }
     }
 

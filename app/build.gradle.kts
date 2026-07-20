@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -17,6 +19,14 @@ android {
         // Modern phones + the Edge2 are all arm64; strips LibVLC/MapLibre's
         // other ABIs (~4× smaller APK).
         ndk { abiFilters += "arm64-v8a" }
+
+        // Shared API auth token from the gitignored secret.properties — must
+        // match the head unit's value, or the API rejects this app with 401.
+        val secret = Properties()
+        val sp = rootProject.file("secret.properties")
+        if (sp.exists()) secret.load(sp.inputStream())
+        buildConfigField("String", "API_TOKEN",
+            "\"${secret.getProperty("HELM_API_TOKEN", "")}\"")
     }
     buildTypes {
         release {
@@ -28,7 +38,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 

@@ -1,6 +1,7 @@
 package com.xterra.helmcompanion.net
 
 import com.google.gson.Gson
+import com.xterra.helmcompanion.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,6 +32,7 @@ class HelmApi(var host: String) {
                 val c = URL("http://$host:8080/api/status").openConnection() as HttpURLConnection
                 c.connectTimeout = 4000; c.readTimeout = 5000
                 c.setRequestProperty("Connection", "close")
+                c.setRequestProperty("X-Helm-Token", BuildConfig.API_TOKEN)
                 val json = c.inputStream.bufferedReader().use { it.readText() }
                 ApiState(snapshot = gson.fromJson(json, Snapshot::class.java), online = true)
             }.getOrElse { ApiState(online = false, error = it.message) }
@@ -53,6 +55,7 @@ class HelmApi(var host: String) {
                     .openConnection() as HttpURLConnection
                 c.connectTimeout = 3000; c.readTimeout = 3000
                 c.setRequestProperty("Connection", "close")
+                c.setRequestProperty("X-Helm-Token", BuildConfig.API_TOKEN)
                 c.inputStream.bufferedReader().use { it.readText() }
             }
         }
