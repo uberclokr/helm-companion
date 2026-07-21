@@ -230,9 +230,6 @@ private fun EcmCard(e: Ecm?) = Card("ENGINE (ECM)") {
         Field("DTC", (if (e.milOn) "⚠ MIL · " else "") + e.dtcCodes.joinToString(" "),
             alert = true)
     else Field("DTC", "OK")
-    Field("DOORS", if (e.doorOpen)
-        "OPEN" + (e.bcmByte0?.let { " · 60D:%02X".format(it) } ?: "")
-        else "SHUT", alert = e.doorOpen)
     if (e.reverse) Field("GEAR", "REVERSE", alert = true)
 }
 
