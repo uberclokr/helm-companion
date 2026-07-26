@@ -21,22 +21,31 @@ import java.net.URL
  */
 class HelmApi(var host: String) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val gson = Gson()
 
     private val _state = MutableStateFlow(ApiState())
     val state: StateFlow<ApiState> = _state
 
     fun start() = scope.launch {
         while (isActive) {
-            _state.value = runCatching {
-                val c = URL("http://$host:8080/api/status").openConnection() as HttpURLConnection
-                c.connectTimeout = 4000; c.readTimeout = 5000
-                c.setRequestProperty("Connection", "close")
-                c.setRequestProperty("X-Helm-Token", BuildConfig.API_TOKEN)
-                val json = c.inputStream.bufferedReader().use { it.readText() }
-                ApiState(snapshot = gson.fromJson(json, Snapshot::class.java), online = true)
-            }.getOrElse { ApiState(online = false, error = it.message) }
+            _state.value = runCatching { ApiState(snapshot = fetchOnce(host), online = true) }
+                .getOrElse { ApiState(online = false, error = it.message) }
             delay(1500)
+        }
+    }
+
+    companion object {
+        /**
+         * One blocking GET of the status snapshot. Shared by the live poll loop
+         * and the background alert worker (which has no HelmApi instance and no
+         * StateFlow). Throws on any transport/parse failure; callers wrap it.
+         */
+        fun fetchOnce(host: String): Snapshot {
+            val c = URL("http://$host:8080/api/status").openConnection() as HttpURLConnection
+            c.connectTimeout = 4000; c.readTimeout = 5000
+            c.setRequestProperty("Connection", "close")
+            c.setRequestProperty("X-Helm-Token", BuildConfig.API_TOKEN)
+            val json = c.inputStream.bufferedReader().use { it.readText() }
+            return Gson().fromJson(json, Snapshot::class.java)
         }
     }
 

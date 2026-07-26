@@ -1,9 +1,22 @@
 package com.xterra.helmcompanion
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.xterra.helmcompanion.alerts.AlertPrefs
+import com.xterra.helmcompanion.alerts.AlertScheduler
+import com.xterra.helmcompanion.alerts.Notifier
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,16 +55,31 @@ class MainActivity : ComponentActivity() {
         val host0 = prefs.getString("host", DEFAULT_HOST) ?: DEFAULT_HOST
         val api = HelmApi(host0).also { it.start() }
         val rearFlip0 = prefs.getBoolean("rear_unmirror", true)
+        val alerts0 = prefs.getBoolean(AlertPrefs.ENABLED, false)
+        val soc0 = prefs.getInt(AlertPrefs.SOC, AlertPrefs.DEF_SOC)
+        val tHi0 = prefs.getInt(AlertPrefs.TEMP_HI, AlertPrefs.DEF_HI)
+        val tLo0 = prefs.getInt(AlertPrefs.TEMP_LO, AlertPrefs.DEF_LO)
+        // Re-assert the schedule on launch so it survives reboots / updates.
+        AlertScheduler.apply(applicationContext, alerts0)
         HelmThemeState.mode = ThemeMode.NIGHT   // phone default; toggle in-app
         setContent {
             HelmTheme {
                 Dashboard(
-                    api, host0, rearFlip0,
+                    api, host0, rearFlip0, alerts0, soc0, tHi0, tLo0,
                     onHost = { newHost ->
                         prefs.edit().putString("host", newHost).apply()
                         api.host = newHost
                     },
                     onRearFlip = { prefs.edit().putBoolean("rear_unmirror", it).apply() },
+                    onAlerts = { en, soc, hi, lo ->
+                        prefs.edit()
+                            .putBoolean(AlertPrefs.ENABLED, en)
+                            .putInt(AlertPrefs.SOC, soc)
+                            .putInt(AlertPrefs.TEMP_HI, hi)
+                            .putInt(AlertPrefs.TEMP_LO, lo)
+                            .apply()
+                        AlertScheduler.apply(applicationContext, en)
+                    },
                 )
             }
         }
@@ -70,7 +98,9 @@ private const val CH_REAR = 2
 @Composable
 private fun Dashboard(
     api: HelmApi, host0: String, rearFlip0: Boolean,
+    alerts0: Boolean, soc0: Int, tHi0: Int, tLo0: Int,
     onHost: (String) -> Unit, onRearFlip: (Boolean) -> Unit,
+    onAlerts: (Boolean, Int, Int, Int) -> Unit,
 ) {
     val st by api.state.collectAsState()
     val s = st.snapshot
@@ -95,6 +125,7 @@ private fun Dashboard(
         NetCard(s.net)
         EcmCard(s.ecm)
         BatteryCard(s.battery)
+        AlertCard({ api.host }, alerts0, soc0, tHi0, tLo0, onAlerts)
         Spacer(Modifier.height(20.dp))
     }
 }
@@ -184,6 +215,11 @@ private fun CamChip(label: String, active: Boolean, onClick: () -> Unit) = Box(
 @Composable
 private fun LocationCard(g: Gps?) = Card("LOCATION") {
     if (g == null || !g.fix) { Muted("no GPS fix"); return@Card }
+    Box(Modifier.fillMaxWidth().height(190.dp)
+        .clip(RoundedCornerShape(8.dp)).background(HelmColors.Glass)) {
+        VehicleMap(g.lat, g.lon, Modifier.fillMaxSize())
+    }
+    Spacer(Modifier.height(8.dp))
     Field("POSITION", "%.5f, %.5f".format(g.lat, g.lon))
     Field("FIX", "${if (g.fixDim == 3) "3D" else "2D"} · ${g.sats} sats · hdop ${"%.1f".format(g.hdop)}")
     Field("ALTITUDE", "%.0f m".format(g.altM))
@@ -255,6 +291,90 @@ private fun BatteryCard(b: Battery?) = Card("HOUSE BATTERY · LiFePO4") {
     b.tempC?.let { Field("PACK TEMP", "%.0f °C".format(it), alert = it > 45f || it < 0f) }
     b.hoursRemaining?.let {
         Field(if (b.charging) "TO FULL" else "TO EMPTY", "%.1f h".format(it))
+    }
+}
+
+/**
+ * Background-alert settings. Master toggle + editable thresholds; a WorkManager
+ * job polls the status API ~every 15 min and notifies on a crossing even when
+ * the app is closed (needs the phone on WG). Enabling requests POST_NOTIFICATIONS
+ * on Android 13+. Every change is pushed straight to prefs via [onChange].
+ */
+@Composable
+private fun AlertCard(
+    hostProvider: () -> String,
+    enabled0: Boolean, soc0: Int, hi0: Int, lo0: Int,
+    onChange: (Boolean, Int, Int, Int) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var enabled by remember { mutableStateOf(enabled0) }
+    var soc by remember { mutableStateOf(soc0) }
+    var hi by remember { mutableStateOf(hi0) }
+    var lo by remember { mutableStateOf(lo0) }
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()) { /* proceed regardless */ }
+    fun push() = onChange(enabled, soc, hi, lo)
+
+    Card("ALERTS") {
+        Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CamChip(if (enabled) "ON" else "OFF", enabled) {
+                enabled = !enabled
+                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                    permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                push()
+            }
+            Text(if (enabled) "background check ~every 15 min" else "off",
+                style = MaterialTheme.typography.labelSmall,
+                color = HelmColors.TextDim, modifier = Modifier.weight(1f))
+            // Fires a notification now against the live snapshot — confirms the
+            // channel + permission + delivery path end to end (also asks for the
+            // notification permission if it hasn't been granted yet).
+            Pill("TEST") {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                    permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                scope.launch {
+                    val s = withContext(Dispatchers.IO) {
+                        runCatching { HelmApi.fetchOnce(hostProvider()) }.getOrNull()
+                    }
+                    val b = s?.battery
+                    val msg = if (b != null && b.connected)
+                        "battery ${b.socPct}%" + (b.tempC?.let { " · pack %.0f °C".format(it) } ?: "") +
+                            " · delivery OK"
+                    else "head unit unreachable — check the VPN"
+                    Notifier.post(ctx, 99, "Helm alerts test", msg)
+                }
+            }
+        }
+        if (enabled) {
+            Stepper("BATTERY SOC ≤", "$soc%",
+                { soc = (soc - 1).coerceAtLeast(1); push() },
+                { soc = (soc + 1).coerceAtMost(100); push() })
+            Stepper("PACK TEMP ≥", "$hi °C", { hi -= 1; push() }, { hi += 1; push() })
+            Stepper("PACK TEMP ≤", "$lo °C", { lo -= 1; push() }, { lo += 1; push() })
+            Text("Fires when the house battery drops to/below the SOC, or pack " +
+                "temperature leaves the $lo–$hi °C band. Needs the phone on the VPN.",
+                style = MaterialTheme.typography.labelSmall, color = HelmColors.TextDim)
+        }
+    }
+}
+
+@Composable
+private fun Stepper(label: String, value: String, dec: () -> Unit, inc: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = HelmColors.TextDim,
+            modifier = Modifier.width(120.dp))
+        Pill("−", dec)
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = HelmColors.Cyan,
+            modifier = Modifier.padding(horizontal = 12.dp).width(52.dp))
+        Pill("+", inc)
     }
 }
 

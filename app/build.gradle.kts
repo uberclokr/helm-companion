@@ -55,6 +55,8 @@ dependencies {
 
     // JSON from the head unit API.
     implementation("com.google.code.gson:gson:2.10.1")
+    // Background threshold alerts (battery/temp) when the app is closed.
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     // Camera: LibVLC plays the head unit's RTSP relay (TCP interleaved).
     implementation("org.videolan.android:libvlc-all:3.6.0")
     // MapLibre for the location view — same engine as the head unit.
