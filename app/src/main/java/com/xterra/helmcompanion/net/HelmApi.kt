@@ -81,10 +81,23 @@ data class Snapshot(
     val time: Long = 0,
     val gps: Gps? = null,
     val ecm: Ecm? = null,
+    val energy: Energy? = null,
     val battery: Battery? = null,
     val net: Net? = null,
     val tilt: Tilt? = null,
     val cam: Cam? = null,
+)
+
+/** Derived range/fuel/charge (mirrors ApiServer's "energy" block). */
+data class Energy(
+    val rangeMi: Float? = null,        // drivable range, reserve held
+    val roundTripMi: Float? = null,    // turnaround radius (there and back)
+    val fuelGal: Float? = null,
+    val fuelFlowGph: Float? = null,
+    val idleHours: Float? = null,      // idle endurance (generator)
+    val charge: String? = null,        // OFFLINE/ENGINE_OFF/CHARGING/WEAK/NOT_CHARGING
+    val nearestFuelMi: Float? = null,
+    val reserveShort: Boolean = false, // range no longer reaches fuel/base
 )
 
 data class Gps(

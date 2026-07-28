@@ -124,6 +124,7 @@ private fun Dashboard(
         LocationCard(s.gps)
         NetCard(s.net)
         EcmCard(s.ecm)
+        RangeFuelCard(s.energy)
         BatteryCard(s.battery)
         AlertCard({ api.host }, alerts0, soc0, tHi0, tLo0, onAlerts)
         Spacer(Modifier.height(20.dp))
@@ -267,6 +268,25 @@ private fun EcmCard(e: Ecm?) = Card("ENGINE (ECM)") {
             alert = true)
     else Field("DTC", "OK")
     if (e.reverse) Field("GEAR", "REVERSE", alert = true)
+}
+
+@Composable
+private fun RangeFuelCard(e: Energy?) = Card("RANGE & FUEL") {
+    if (e == null) { Muted("—"); return@Card }
+    // Reserve warning first — the "you may be walking" call.
+    if (e.reserveShort && e.nearestFuelMi != null && e.rangeMi != null)
+        Field("⚠ RESERVE", "nearest fuel %.0f mi > range %.0f mi"
+            .format(e.nearestFuelMi, e.rangeMi), alert = true)
+    Field("RANGE", e.rangeMi?.let { "%.0f mi".format(it) } ?: "—",
+        alert = e.rangeMi != null && e.rangeMi < 40f)
+    Field("↺ TURNAROUND", e.roundTripMi?.let { "%.0f mi".format(it) } ?: "—")
+    Field("FUEL", e.fuelGal?.let { "%.1f gal".format(it) } ?: "—")
+    e.idleHours?.let { Field("IDLE ENDURANCE", "%.0f h".format(it)) }
+    when (e.charge) {
+        "CHARGING" -> Field("CHARGE", "charging")
+        "WEAK" -> Field("CHARGE", "weak charge", alert = true)
+        "NOT_CHARGING" -> Field("CHARGE", "NOT CHARGING", alert = true)
+    }
 }
 
 @Composable
