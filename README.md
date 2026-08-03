@@ -23,4 +23,4 @@ The head unit hosts this APK at `http://<host>:8080/companion.apk` and shows
 a QR in its Settings pane. Build here, then push the APK to
 `/data/data/com.xterra.helm/files/companion.apk` on the head unit to update.
 
-Main head unit repo: `phill/headunit` on the Gitea at 192.168.1.36:3000.
+Main head unit repo: **[uberclokr/headunit](https://github.com/uberclokr/headunit)**.
