@@ -24,3 +24,7 @@ a QR in its Settings pane. Build here, then push the APK to
 `/data/data/com.xterra.helm/files/companion.apk` on the head unit to update.
 
 Main head unit repo: **[uberclokr/headunit](https://github.com/uberclokr/headunit)**.
+
+## License
+
+[MIT](LICENSE) © 2026 Parker Hill.
