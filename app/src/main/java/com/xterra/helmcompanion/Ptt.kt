@@ -66,10 +66,15 @@ private class PttStreamer(private val host: String) {
                     val n = r.read(buf, 0, buf.size)
                     if (n > 0) out.write(buf, 0, n)
                 }
-                out.flush()
+                runCatching { out.flush() }          // socket may already be down; fine
             } catch (e: Exception) {
-                Log.w("HelmCompanion", "ptt failed", e)
-                err = e.message ?: "connection failed"
+                // Only a MID-STREAM failure is an error. On release, stop()
+                // may close the socket under a blocked write — that teardown
+                // exception is the normal end of a successful talk.
+                if (active) {
+                    Log.w("HelmCompanion", "ptt failed", e)
+                    err = e.message ?: "connection failed"
+                }
             } finally {
                 runCatching { rec?.stop(); rec?.release() }; rec = null
                 runCatching { sock?.close() }; sock = null
@@ -78,7 +83,11 @@ private class PttStreamer(private val host: String) {
         }
     }
 
-    fun stop() { active = false; runCatching { sock?.close() } }
+    fun stop() {
+        active = false                               // writer exits within ~50 ms
+        // Failsafe: break a write/connect that's actually stuck.
+        thread(name = "ptt-close") { Thread.sleep(400); runCatching { sock?.close() } }
+    }
 }
 
 /** Hold-to-talk button. [compact] renders the fullscreen-overlay variant. */
