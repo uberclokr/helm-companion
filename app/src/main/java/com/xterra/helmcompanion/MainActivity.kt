@@ -107,6 +107,34 @@ private fun Dashboard(
     // Rear is the default; matches the head unit's revert-to-rear behavior.
     var camCh by remember { mutableStateOf(CH_REAR) }
     var rearFlip by remember { mutableStateOf(rearFlip0) }
+    var fullCam by remember { mutableStateOf(false) }
+    // Channel lease lives here so it holds in both card and fullscreen modes:
+    // refresh every 2 s while foreground; head unit reverts to rear ~5 s after
+    // we background or leave.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var foreground by remember { mutableStateOf(true) }
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, e ->
+            when (e) {
+                Lifecycle.Event.ON_RESUME -> foreground = true
+                Lifecycle.Event.ON_PAUSE -> foreground = false
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(camCh, foreground) {
+        if (!foreground) return@LaunchedEffect
+        while (true) { api.selectCamera(camCh); delay(2_000) }
+    }
+    if (fullCam && s != null) {
+        FullscreenCamera(api, camCh, rearFlip,
+            onSelect = { camCh = it },
+            onRearFlip = { rearFlip = it; onRearFlip(it) },
+            onClose = { fullCam = false })
+        return
+    }
     Column(
         Modifier.fillMaxSize().background(HelmColors.Glass)
             .verticalScroll(rememberScrollState()).padding(14.dp),
@@ -120,7 +148,9 @@ private fun Dashboard(
         }
         CameraCard(api, camCh, rearFlip,
             onSelect = { camCh = it },
-            onRearFlip = { rearFlip = it; onRearFlip(it) })
+            onRearFlip = { rearFlip = it; onRearFlip(it) },
+            onExpand = { fullCam = true })
+        PttButton({ api.host }, Modifier.fillMaxWidth())
         LocationCard(s.gps)
         NetCard(s.net)
         EcmCard(s.ecm)
@@ -154,15 +184,23 @@ private fun TopBar(host: String, online: Boolean, onHost: (String) -> Unit, onTh
 @Composable
 private fun CameraCard(
     api: HelmApi, ch: Int, rearFlip: Boolean,
-    onSelect: (Int) -> Unit, onRearFlip: (Boolean) -> Unit,
+    onSelect: (Int) -> Unit, onRearFlip: (Boolean) -> Unit, onExpand: () -> Unit,
 ) {
     Card("CAMERA") {
         Box(Modifier.fillMaxWidth().height(200.dp)
-            .clip(RoundedCornerShape(8.dp)).background(HelmColors.Glass)) {
+            .clip(RoundedCornerShape(8.dp)).background(HelmColors.Glass)
+            .clickable { onExpand() }) {
             // One relay URL; changing the channel switches the head unit's
             // single live source underneath it, so the stream need not reload.
             // Un-mirror the rear view here only — front/interior render raw.
             CameraView(api.camUrl(), mirror = ch == CH_REAR && rearFlip)
+            Box(Modifier.align(Alignment.TopEnd).padding(6.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(HelmColors.Glass.copy(alpha = 0.7f))
+                .padding(horizontal = 8.dp, vertical = 4.dp)) {
+                Text("⛶", color = HelmColors.Amber,
+                    style = MaterialTheme.typography.labelSmall)
+            }
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -177,28 +215,43 @@ private fun CameraCard(
             }
         }
     }
+}
 
-    // Hold the head unit on our selected channel while this screen is
-    // foreground, refreshing the lease every 2 s. Backgrounding stops the
-    // refresh; the head unit reverts to rear ~5 s later.
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var foreground by remember { mutableStateOf(true) }
-    DisposableEffect(lifecycleOwner) {
-        val obs = LifecycleEventObserver { _, e ->
-            when (e) {
-                Lifecycle.Event.ON_RESUME -> foreground = true
-                Lifecycle.Event.ON_PAUSE -> foreground = false
-                else -> {}
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(obs)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+/**
+ * Fullscreen live view: the same single relay player, edge to edge, with the
+ * camera chips, rear flip, PTT and close overlaid along the bottom. System
+ * bars hide while it's up; back gesture or ✕ returns to the dashboard.
+ */
+@Composable
+private fun FullscreenCamera(
+    api: HelmApi, ch: Int, rearFlip: Boolean,
+    onSelect: (Int) -> Unit, onRearFlip: (Boolean) -> Unit, onClose: () -> Unit,
+) {
+    androidx.activity.compose.BackHandler { onClose() }
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(Unit) {
+        val win = (view.context as? android.app.Activity)?.window
+        val ctl = win?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        ctl?.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        ctl?.systemBarsBehavior =
+            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        onDispose { ctl?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars()) }
     }
-    LaunchedEffect(ch, foreground) {
-        if (!foreground) return@LaunchedEffect
-        while (true) {
-            api.selectCamera(ch)
-            delay(2_000)
+    Box(Modifier.fillMaxSize().background(HelmColors.Glass)) {
+        CameraView(api.camUrl(), mirror = ch == CH_REAR && rearFlip)
+        Row(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(HelmColors.Glass.copy(alpha = 0.6f)).padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CamChip("FRONT", ch == CH_FRONT) { onSelect(CH_FRONT) }
+            CamChip("INT", ch == CH_INTERIOR) { onSelect(CH_INTERIOR) }
+            CamChip("REAR", ch == CH_REAR) { onSelect(CH_REAR) }
+            if (ch == CH_REAR) CamChip("FLIP", rearFlip) { onRearFlip(!rearFlip) }
+            PttButton({ api.host }, compact = true)
+            CamChip("✕", false) { onClose() }
         }
     }
 }

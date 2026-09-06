@@ -23,6 +23,14 @@ The head unit hosts this APK at `http://<host>:8080/companion.apk` and shows
 a QR in its Settings pane. Build here, then push the APK to
 `/data/data/com.xterra.helm/files/companion.apk` on the head unit to update.
 
+## Features
+Live camera (relay via the head unit) with **fullscreen mode** — tap the
+video or ⛶; camera chips (FRONT/INT/REAR), rear flip, PTT and close stay
+overlaid, system bars hide, back returns. **Push-to-talk**: hold the PTT
+button and the phone mic streams to the truck's speakers over the VPN
+(`POST /api/ptt`, raw 16 kHz PCM; music ducks while you talk). Plus the map,
+engine/network/power readouts, RANGE & FUEL, and background threshold alerts.
+
 Main head unit repo: **[uberclokr/headunit](https://github.com/uberclokr/headunit)**.
 
 ## License
